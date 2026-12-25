@@ -463,6 +463,11 @@ fn a_program_that_waits_on_a_socket_ends_at_a_signal_as_on_openjdk() {
         ("write-hook", "hook ran\n"),
         ("connect-hook", "hook ran\n"),
     ] {
+        if mode == "connect-hook"
+            && !on_linux("Linux only: macOS resets a connection that a full queue has no room for")
+        {
+            continue;
+        }
         let expected = (printed.to_owned(), Some(143));
         let jvm = signal_once_ready(program.jvm_command(&[mode]), |_| ());
         assert_eq!(ended(&jvm), expected, "{mode} on the JVM: {jvm:?}");

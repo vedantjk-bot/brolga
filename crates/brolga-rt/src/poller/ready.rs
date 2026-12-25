@@ -566,6 +566,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_lingering_close_waits_for_a_peer_that_reads_nothing() {
+        let (mut poller, _lock) = backend();
+        let (near, _peer) = pair();
+        // SAFETY: The descriptor comes from a socket that gives it up.
+        let near = unsafe { OwnedFd::from_raw_fd(near.into_raw_fd()) };
+        sys::set_nonblocking(near.as_raw_fd(), true).expect("a socket");
+        while sys::send(near.as_raw_fd(), &[0; 1 << 16], 0).is_ok() {}
+        sys::set_linger(near.as_raw_fd(), Some(1)).expect("a socket");
+        let started = Monotonic.now();
+        let op = poller.submit(Job::Close(near)).expect("a thread");
+        let got = complete(&mut poller, &mut Vec::new(), op);
+        assert!(matches!(got, Ok(Output::Done)), "{got:?}");
+        assert!(Monotonic.now() - started > 900_000_000);
+    }
+
     /// Watches one direction at a time, as `kqueue` does, and keeps what was asked.
     #[derive(Default)]
     struct OneWay(Vec<(&'static str, Directions)>);

@@ -143,9 +143,18 @@ final class SocketHandle {
         checkFamily(to);
         int result = NativeSockets.connect(
                 handle(), to.address, port, scope(to), timeout, onVirtualThread());
-        if (result == -NativeSockets.ECONNREFUSED && (timeout > 0 || onVirtualThread())) {
+        boolean waited = timeout > 0 || onVirtualThread();
+        if (result == -NativeSockets.ECONNREFUSED && waited) {
             // The message says more with a time limit or on a virtual thread (probe `Refused`).
             throw new ConnectException(NativeFiles.message(-result) + " (connect failed)");
+        }
+        if (result == -NativeSockets.ECONNRESET && waited) {
+            // macOS resets a connection that a full queue has no room for (`SocketLimitsProbe`).
+            throw new SocketException(NativeFiles.message(-result) + " (connect failed)");
+        }
+        if (result == -NativeSockets.EADDRNOTAVAIL) {
+            // No local port is free, or on macOS the port to connect to is 0 (`SocketLimitsProbe`).
+            throw new BindException(NativeFiles.message(-result));
         }
         if (result == -NativeSockets.ECONNREFUSED || result == -NativeSockets.ETIMEDOUT) {
             throw new ConnectException(NativeFiles.message(-result));

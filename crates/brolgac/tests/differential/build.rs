@@ -3517,7 +3517,7 @@ fn a_program_with_sockets_links_only_what_it_uses() {
         let bytes = fs::read(&exe).unwrap();
         let file = object::File::parse(&*bytes).expect("the binary is an object file");
         // Mach-O puts `_` before every name, and lists what it imports among its other symbols.
-        let (prefix, poller) = if cfg!(target_os = "macos") {
+        let (prefix, poller) = if file.format() == object::BinaryFormat::MachO {
             ("_", "_kqueue")
         } else {
             ("", "epoll_create1")
@@ -4348,11 +4348,10 @@ fn built_on_one_thread_and_on_eight(source: &Path) -> [Vec<u8>; 2] {
 fn a_build_is_the_same_bytes_on_one_thread_and_on_many() {
     // Every 29th fixture, so that the sample spans the areas the names group. Those whose calls this
     // system refuses do not build.
-    let sockets = on_linux("needs a macOS port: sockets are refused there");
     let callbacks = cfg!(target_arch = "x86_64");
     let refused = |path: &Path| {
         let name = path.file_name().expect("a file name").to_string_lossy();
-        name.starts_with("Socket") && !sockets || name.starts_with("ForeignUpcall") && !callbacks
+        name.starts_with("ForeignUpcall") && !callbacks
     };
     let mut fixtures = Vec::new();
     for entry in fs::read_dir(fixtures_dir()).expect("the fixtures folder") {

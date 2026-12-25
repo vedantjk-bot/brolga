@@ -528,16 +528,13 @@ fn set_traffic_class(fd: RawFd, dual: bool, value: i32) -> Result<(), Errno> {
     four
 }
 
-/// Sets a buffer size, which is a hint. macOS refuses one over its limit, where Linux takes the
-/// limit, so there the size is halved until it is taken.
-fn set_buffer_size(value: i32, mut set: impl FnMut(i32) -> Result<(), Errno>) -> Result<(), Errno> {
-    let mut size = value;
-    loop {
-        match set(size) {
-            Err(libc::ENOBUFS) if size > 1 => size /= 2,
-            result => return result,
-        }
-    }
+/// The size to ask for where Java code asks for a buffer of `size` bytes on macOS: the JVM keeps
+/// a receive buffer at 1 KiB or more, and every buffer within four fifths of the `largest` one
+/// that the system allows (`tests/probes/SocketLimitsProbe.java`).
+#[cfg(any(target_os = "macos", test))]
+fn macos_buffer_size(size: i32, receive: bool, largest: Option<i32>) -> i32 {
+    let size = if receive { size.max(1024) } else { size };
+    largest.map_or(size, |largest| size.min(largest / 5 * 4))
 }
 
 #[unsafe(no_mangle)]
@@ -549,9 +546,12 @@ pub extern "C" fn jrt_net_set_option(handle: i64, which: i32, value: i32) -> i32
     status(match which {
         OPTION_LINGER => sys::set_linger(on.fd, (value >= 0).then_some(value)),
         OPTION_TRAFFIC_CLASS => set_traffic_class(on.fd, dual, value),
-        OPTION_SEND_BUFFER | OPTION_RECEIVE_BUFFER if cfg!(target_os = "macos") => {
+        #[cfg(target_os = "macos")]
+        OPTION_SEND_BUFFER | OPTION_RECEIVE_BUFFER => {
             let (level, name) = option(which);
-            set_buffer_size(value, |size| sys::set_option(on.fd, level, name, size))
+            let receive = which == OPTION_RECEIVE_BUFFER;
+            let size = macos_buffer_size(value, receive, platform::largest_socket_buffer());
+            sys::set_option(on.fd, level, name, size)
         }
         _ => {
             let (level, name) = option(which);
@@ -602,21 +602,19 @@ mod tests {
     }
 
     #[test]
-    fn a_buffer_size_over_the_limit_is_halved_until_it_is_taken() {
-        let mut asked = Vec::new();
-        let set = set_buffer_size(1000, |size| {
-            asked.push(size);
-            if size > 300 {
-                Err(libc::ENOBUFS)
-            } else {
-                Ok(())
-            }
-        });
-        assert_eq!((set, asked), (Ok(()), vec![1000, 500, 250]));
-        assert_eq!(
-            set_buffer_size(4, |_| Err(libc::ENOBUFS)),
-            Err(libc::ENOBUFS)
-        );
-        assert_eq!(set_buffer_size(4, |_| Err(libc::EPERM)), Err(libc::EPERM));
+    fn a_macos_buffer_has_the_sizes_the_jvm_gives_it() {
+        let largest = Some(8_388_608);
+        for (asked, receive, given) in [
+            (1, false, 1),
+            (1, true, 1024),
+            (0, true, 1024),
+            (1025, true, 1025),
+            (6_710_884, false, 6_710_884),
+            (6_710_885, false, 6_710_884),
+            (i32::MAX, true, 6_710_884),
+        ] {
+            assert_eq!(macos_buffer_size(asked, receive, largest), given, "{asked}");
+        }
+        assert_eq!(macos_buffer_size(i32::MAX, false, None), i32::MAX);
     }
 }

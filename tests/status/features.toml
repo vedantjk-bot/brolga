@@ -739,7 +739,7 @@ status = "partial"
 size = "M"
 decision = "0182"
 note = "`ServerSocket` and `Socket` listen, connect, accept, read and write over TCP, with every option of the two classes, `shutdownInput`, `shutdownOutput` and urgent data. `InetAddress` and `InetSocketAddress` take bytes, literals and names: a lookup asks the system's resolver and keeps the answer 30 seconds, a failure 10 and the machine's own address 5, as on the JVM. With threads, a lookup or a call that waits lets the others run, and a stop signal runs the hooks during a lookup. The `java.net` preferences for IPv4 and IPv6 are read as the program first uses `InetAddress`, set by `System.setProperty`. A failed `getLocalHost` says `name: reason`, where the JVM's message has an internal object's text in front. `getChannel`, `isReachable`, `NetworkInterface`, a `Proxy`, and `SocketImpl` with its factories do not exist (issue #163)."
-fixtures = ["SocketAddresses", "SocketNames", "SocketLookups", "SocketStuck", "SocketOptionValues", "SocketShutdown", "SocketRefused", "SocketWildcard", "SocketListenOnly", "SocketLoopback", "SocketErrors", "SocketThreads", "SocketEnds", "SocketOpenFiles", "SocketCollect", "SocketLocalNames"]
+fixtures = ["SocketAddresses", "SocketNames", "SocketLookups", "SocketStuck", "SocketOptionValues", "SocketShutdown", "SocketRefused", "SocketWildcard", "SocketListenOnly", "SocketLoopback", "SocketErrors", "SocketThreads", "SocketEnds", "SocketOpenFiles", "SocketCollect", "SocketLocalNames", "SocketLinger"]
 probes = [{ file = "SocketChannels", finding = { type = "UnresolvedMethod", owner = "java/net/Socket", name = "getChannel" } }]
 
 [[runtime]]
@@ -1612,6 +1612,15 @@ category = "unsupported"
 text = "`supportedOptions` of `Socket` and `ServerSocket` lists the options of `StandardSocketOptions` that they take, and none of the `jdk.net` options the JVM adds."
 decision = "0182"
 run_probes = ["SocketExtendedOptions"]
+
+[[difference]]
+row = "TCP sockets"
+category = "allowed"
+text = "On macOS, `Socket.setSoLinger` and `SO_LINGER` take seconds, as documented, and a time over 327 seconds, the most the system takes, sets that. OpenJDK takes the number for hundredths of a second there, so a close can return before the data is sent."
+decision = "0077"
+quote = "Enable/disable SO_LINGER with the specified linger time in seconds."
+page = "java.base/java/net/Socket.html"
+tests = ["crates/brolgac/tests/differential/io.rs::a_linger_time_is_in_seconds_up_to_the_systems_longest"]
 
 [[difference]]
 row = "Atomics and `ConcurrentHashMap`"

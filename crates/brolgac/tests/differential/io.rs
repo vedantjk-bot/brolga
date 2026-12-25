@@ -1676,6 +1676,21 @@ fn socket_options_read_back_as_on_openjdk() {
     assert_fixture_parity_all_modes("SocketOptionValues", &[]);
 }
 
+/// OpenJDK takes a linger time as hundredths of a second on macOS, where it is documented in
+/// seconds and with the system's longest time for a longer one.
+#[test]
+fn a_linger_time_is_in_seconds_up_to_the_systems_longest() {
+    if on_linux("Linux only: on macOS OpenJDK takes the seconds for hundredths of one") {
+        assert_fixture_parity_all_modes("SocketLinger", &[]);
+    } else {
+        assert_eq!(
+            run_fixture_natively("SocketLinger", &[], &[]),
+            "1: 1 1\n327: 327 327\n328: 327 327\n5000: 327 327\n65535: 327 327\n\
+             100000: 327 327\nwaited a second: true\n"
+        );
+    }
+}
+
 #[test]
 fn an_option_the_system_refuses_throws_as_on_openjdk() {
     if on_linux("needs a macOS port: options are refused with `LD_PRELOAD`") {

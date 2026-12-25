@@ -195,11 +195,18 @@ pub(crate) fn option(fd: RawFd, level: i32, name: i32) -> Result<i32, Errno> {
     Ok(value)
 }
 
-/// The option whose linger time is in seconds. On macOS `SO_LINGER` is another.
+/// The option whose linger time is in seconds. `SO_LINGER` counts hundredths of one on macOS.
 #[cfg(target_os = "linux")]
 const LINGER: i32 = libc::SO_LINGER;
 #[cfg(target_os = "macos")]
 const LINGER: i32 = libc::SO_LINGER_SEC;
+
+/// The most seconds a socket can linger. The library asks for no more than 65,535. macOS 27.2 refuses more, which is 32,767 hundredths of a
+/// second (`tests/probes/SocketLimitsProbe.java`).
+#[cfg(target_os = "linux")]
+const LONGEST_LINGER: i32 = 65_535;
+#[cfg(target_os = "macos")]
+const LONGEST_LINGER: i32 = 327;
 
 /// How long a close of this socket waits for its data to be sent, in seconds, when it waits.
 pub(crate) fn linger(fd: RawFd) -> Result<Option<i32>, Errno> {
@@ -221,10 +228,12 @@ pub(crate) fn linger(fd: RawFd) -> Result<Option<i32>, Errno> {
     Ok((value.l_onoff != 0).then_some(value.l_linger))
 }
 
+/// Sets the time that [`linger`] gives. A time over the system's longest sets that one, as
+/// `StandardSocketOptions.SO_LINGER` is documented.
 pub(crate) fn set_linger(fd: RawFd, seconds: Option<i32>) -> Result<(), Errno> {
     let value = libc::linger {
         l_onoff: i32::from(seconds.is_some()),
-        l_linger: seconds.unwrap_or(0),
+        l_linger: seconds.unwrap_or(0).min(LONGEST_LINGER),
     };
     // SAFETY: The value is a live `linger` of the length given.
     done(unsafe {

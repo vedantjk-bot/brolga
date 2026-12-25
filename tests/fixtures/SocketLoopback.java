@@ -108,7 +108,7 @@ public class SocketLoopback {
                 + " " + fresh.getLocalSocketAddress());
         System.out.println(fresh.getSoTimeout() + " " + fresh.getSoLinger() + " "
                 + fresh.getTcpNoDelay() + " " + fresh.getKeepAlive() + " " + fresh.getReuseAddress());
-        fresh.setSoLinger(true, 100000);
+        fresh.setSoLinger(true, 300);
         System.out.println("linger " + fresh.getSoLinger());
         fresh.setSoLinger(false, -1);
         System.out.println("linger " + fresh.getSoLinger());

@@ -6250,7 +6250,6 @@ pub fn for_each_runtime_symbol(mut f: impl FnMut(&'static str, *const u8)) {
             "JRT_HOOK_TASK_PATHS",
             std::ptr::addr_of!(tasks::JRT_HOOK_TASK_PATHS).cast(),
         ),
-        #[cfg(target_os = "linux")]
         (
             "JRT_IO_PATHS",
             std::ptr::addr_of!(poller::paths::JRT_IO_PATHS).cast(),
