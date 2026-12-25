@@ -17,9 +17,10 @@ use super::common::{
     assert_class_dir_parity_in, assert_fixture_merged_streams_parity,
     assert_fixture_parity_all_modes, assert_fixture_parity_keeping_ir,
     assert_fixture_parity_with_args, assert_fixture_parity_with_stdin, assert_same_output,
-    collect_files_with_ext, compile_java_stages, compile_program_to_executable_with_opts,
-    fixtures_dir, iso_8859_15_locale_is_installed, join_rethrowing, optimizer_runs,
-    run_fixture_natively, run_tool, runtime_staticlib, stdlib_classes, under_asan, under_gc_stress,
+    build_fixture_natively, collect_files_with_ext, compile_java_stages,
+    compile_program_to_executable_with_opts, fixtures_dir, iso_8859_15_locale_is_installed,
+    join_rethrowing, optimizer_runs, run_fixture_natively, run_tool, runtime_staticlib,
+    stdlib_classes, under_asan, under_gc_stress,
 };
 use crate::{
     oracle,
@@ -1541,6 +1542,28 @@ fn a_local_name_and_an_unknown_one_are_looked_up_as_on_openjdk() {
     assert_fixture_parity_all_modes("SocketLocalNames", &[]);
 }
 
+/// Builds the library of `source` in `dir`, and returns the environment that puts it in front of
+/// the system.
+fn preload_environment(dir: &Path, source: &str) -> Vec<(&'static str, String)> {
+    fs::write(dir.join("preload.c"), source).expect("write the library's source");
+    run_tool(
+        dir,
+        "cc",
+        &["-shared", "-fPIC", "-o", "preload.so", "preload.c", "-ldl"],
+    );
+    let library = dir.join("preload.so");
+    let library = library.to_str().expect("a UTF-8 temp dir").to_owned();
+    let mut environment = vec![("LD_PRELOAD", library)];
+    if under_asan() {
+        let asan = match std::env::var("ASAN_OPTIONS") {
+            Ok(options) => format!("{options}:verify_asan_link_order=0"),
+            Err(_) => "verify_asan_link_order=0".to_owned(),
+        };
+        environment.push(("ASAN_OPTIONS", asan));
+    }
+    environment
+}
+
 /// Runs a fixture with the library built from `source` in front of the system, in a fresh working
 /// directory that `setup` fills, once for each of `invocations`.
 fn assert_preload_parity(
@@ -1555,22 +1578,8 @@ fn assert_preload_parity(
         &[vec![fixtures_dir().join(format!("{class}.java"))]],
         workdir.path(),
     );
-    fs::write(workdir.path().join("preload.c"), source).expect("write the library's source");
-    run_tool(
-        workdir.path(),
-        "cc",
-        &["-shared", "-fPIC", "-o", "preload.so", "preload.c", "-ldl"],
-    );
-    let library = workdir.path().join("preload.so");
-    let mut all = vec![("LD_PRELOAD", library.to_str().expect("a UTF-8 temp dir"))];
-    let asan;
-    if under_asan() {
-        asan = match std::env::var("ASAN_OPTIONS") {
-            Ok(options) => format!("{options}:verify_asan_link_order=0"),
-            Err(_) => "verify_asan_link_order=0".to_owned(),
-        };
-        all.push(("ASAN_OPTIONS", &asan));
-    }
+    let preload = preload_environment(workdir.path(), source);
+    let mut all: Vec<_> = preload.iter().map(|(k, v)| (*k, v.as_str())).collect();
     all.extend_from_slice(env);
     let invocations: Vec<_> = invocations
         .iter()
@@ -1626,8 +1635,37 @@ fn names_are_looked_up_as_on_openjdk() {
             "SocketNames",
             "two.invalid",
             &[&[], &["ipv6"]],
-            &[("RESOLVER_LOG", "1")],
+            // One name has a letter that not every locale can write.
+            &[("RESOLVER_LOG", "1"), ("LC_ALL", "C.UTF-8")],
         );
+    }
+}
+
+/// A name with a letter that the locale cannot write still reaches the resolver as the program gave
+/// it. OpenJDK asks for `?.invalid`, which is another host.
+#[test]
+fn a_name_outside_the_locale_is_looked_up_as_given() {
+    if on_linux("needs a macOS port: the resolver is stood in for with `LD_PRELOAD`") {
+        let (workdir, exe) = build_fixture_natively("SocketNameOutsideLocale");
+        let preload = preload_environment(workdir.path(), include_str!("resolver.c"));
+        let mut env: Vec<_> = preload.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        env.extend([("RESOLVER_DIR", "."), ("RESOLVER_HOSTNAME", "two.invalid")]);
+        env.extend([("RESOLVER_LOG", "1"), ("LC_ALL", "C")]);
+        let jvm = oracle::java()
+            .args(["-cp", ".", "SocketNameOutsideLocale"])
+            .current_dir(workdir.path())
+            .envs(env.iter().copied())
+            .output()
+            .expect("run java");
+        let native = Command::new(exe)
+            .current_dir(workdir.path())
+            .envs(env.iter().copied())
+            .test_output("SocketNameOutsideLocale");
+        for (out, asked) in [(jvm, "?"), (native, "é")] {
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "unknown host\n");
+            let log = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(log, format!("resolver: lookup {asked}.invalid\n"));
+        }
     }
 }
 

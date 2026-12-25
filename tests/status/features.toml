@@ -739,7 +739,7 @@ status = "partial"
 size = "M"
 decision = "0182"
 note = "`ServerSocket` and `Socket` listen, connect, accept, read and write over TCP, with every option of the two classes, `shutdownInput`, `shutdownOutput` and urgent data. `InetAddress` and `InetSocketAddress` take bytes, literals and names: a lookup asks the system's resolver and keeps the answer 30 seconds, a failure 10 and the machine's own address 5, as on the JVM. With threads, a lookup or a call that waits lets the others run, and a stop signal runs the hooks during a lookup. The `java.net` preferences for IPv4 and IPv6 are read as the program first uses `InetAddress`, set by `System.setProperty`. A failed `getLocalHost` says `name: reason`, where the JVM's message has an internal object's text in front. `getChannel`, `isReachable`, `NetworkInterface`, a `Proxy`, and `SocketImpl` with its factories do not exist (issue #163)."
-fixtures = ["SocketAddresses", "SocketNames", "SocketLookups", "SocketStuck", "SocketOptionValues", "SocketShutdown", "SocketRefused", "SocketWildcard", "SocketListenOnly", "SocketLoopback", "SocketErrors", "SocketThreads", "SocketEnds", "SocketOpenFiles", "SocketCollect", "SocketLocalNames", "SocketLinger"]
+fixtures = ["SocketAddresses", "SocketNames", "SocketLookups", "SocketStuck", "SocketOptionValues", "SocketShutdown", "SocketRefused", "SocketWildcard", "SocketListenOnly", "SocketLoopback", "SocketErrors", "SocketThreads", "SocketEnds", "SocketOpenFiles", "SocketCollect", "SocketLocalNames", "SocketLinger", "SocketNameOutsideLocale"]
 probes = [{ file = "SocketChannels", finding = { type = "UnresolvedMethod", owner = "java/net/Socket", name = "getChannel" } }]
 
 [[runtime]]
@@ -1621,6 +1621,15 @@ decision = "0077"
 quote = "Enable/disable SO_LINGER with the specified linger time in seconds."
 page = "java.base/java/net/Socket.html"
 tests = ["crates/brolgac/tests/differential/io.rs::a_linger_time_is_in_seconds_up_to_the_systems_longest"]
+
+[[difference]]
+row = "TCP sockets"
+category = "allowed"
+text = "A host name goes to the system's resolver in UTF-8, whatever the locale. OpenJDK puts `?` for each character that the locale cannot write, which asks for another host."
+decision = "0077"
+quote = "Determines the IP address of a host, given the host's name."
+page = "java.base/java/net/InetAddress.html"
+tests = ["crates/brolgac/tests/differential/io.rs::a_name_outside_the_locale_is_looked_up_as_given"]
 
 [[difference]]
 row = "Atomics and `ConcurrentHashMap`"
