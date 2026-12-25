@@ -16,6 +16,7 @@ public final class NativeSockets {
 
     /** The {@code errno} values the library tells apart. */
     public static final int EINVAL = 22;
+    public static final int EADDRNOTAVAIL = 99;
     public static final int ECONNRESET = 104;
     public static final int ETIMEDOUT = 110;
     public static final int ECONNREFUSED = 111;

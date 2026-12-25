@@ -157,6 +157,15 @@ public class SocketErrors {
         System.out.println(never + " " + never.isBound() + " " + never.getLocalPort());
     }
 
+    /** macOS delivers the other end's reset a moment later, even over loopback. */
+    static void letAnswerArrive() throws IOException {
+        try {
+            Thread.sleep(100);
+        } catch (InterruptedException unexpected) {
+            throw new IOException(unexpected);
+        }
+    }
+
     /** The other end resets the connection, which a close with no linger does. */
     static void broken(InetAddress loop) throws IOException {
         try (ServerSocket server = new ServerSocket(0, 50, loop)) {
@@ -170,6 +179,7 @@ public class SocketErrors {
                 peer.setSoLinger(true, 0);
                 peer.close();
                 if (writeFirst) {
+                    letAnswerArrive();
                     show("reset write", done(() -> out.write(1)));
                     show("reset write again", done(() -> out.write(1)));
                     show("then read", () -> in.read());
@@ -188,6 +198,7 @@ public class SocketErrors {
             OutputStream out = client.getOutputStream();
             show("gone read", () -> client.getInputStream().read());
             show("gone write", done(() -> out.write(1)));
+            letAnswerArrive();
             show("gone write 2", done(() -> out.write(1)));
             show("gone write 3", done(() -> out.write(1)));
             show("gone read again", () -> client.getInputStream().read());

@@ -196,13 +196,9 @@ pub(crate) fn option(fd: RawFd, level: i32, name: i32) -> Result<i32, Errno> {
     Ok(value)
 }
 
-/// The option whose linger time is in seconds. On macOS `SO_LINGER` is another.
-#[cfg(target_os = "linux")]
-const LINGER: i32 = libc::SO_LINGER;
-#[cfg(target_os = "macos")]
-const LINGER: i32 = libc::SO_LINGER_SEC;
-
-/// How long a close of this socket waits for its data to be sent, in seconds, when it waits.
+/// How long a close of this socket waits for its data to be sent, when it waits: in seconds on
+/// Linux, and in hundredths of a second on macOS. The JVM passes the number of `setSoLinger` on as
+/// it is, so on macOS a linger of 200 waits two seconds there, and one over 32,767 is refused.
 pub(crate) fn linger(fd: RawFd) -> Result<Option<i32>, Errno> {
     let mut value = libc::linger {
         l_onoff: 0,
@@ -214,7 +210,7 @@ pub(crate) fn linger(fd: RawFd) -> Result<Option<i32>, Errno> {
         libc::getsockopt(
             fd,
             libc::SOL_SOCKET,
-            LINGER,
+            libc::SO_LINGER,
             (&raw mut value).cast(),
             &mut len,
         )
@@ -222,17 +218,18 @@ pub(crate) fn linger(fd: RawFd) -> Result<Option<i32>, Errno> {
     Ok((value.l_onoff != 0).then_some(value.l_linger))
 }
 
-pub(crate) fn set_linger(fd: RawFd, seconds: Option<i32>) -> Result<(), Errno> {
+/// Sets the time that [`linger`] gives, in the same unit.
+pub(crate) fn set_linger(fd: RawFd, time: Option<i32>) -> Result<(), Errno> {
     let value = libc::linger {
-        l_onoff: i32::from(seconds.is_some()),
-        l_linger: seconds.unwrap_or(0),
+        l_onoff: i32::from(time.is_some()),
+        l_linger: time.unwrap_or(0),
     };
     // SAFETY: The value is a live `linger` of the length given.
     done(unsafe {
         libc::setsockopt(
             fd,
             libc::SOL_SOCKET,
-            LINGER,
+            libc::SO_LINGER,
             (&raw const value).cast(),
             libc::socklen_t::try_from(size_of::<libc::linger>()).expect("a linger is short"),
         )

@@ -156,6 +156,24 @@ pub(crate) fn product_version() -> Option<Vec<u8>> {
     (rc == 0 && end > 0).then_some(version)
 }
 
+/// The largest buffer a socket may have.
+#[cfg(target_os = "macos")]
+pub(crate) fn largest_socket_buffer() -> Option<i32> {
+    let mut largest = 0_i32;
+    let mut len = size_of::<i32>();
+    // SAFETY: The name is a C string, and `largest` has room for the `len` bytes.
+    let rc = unsafe {
+        libc::sysctlbyname(
+            c"kern.ipc.maxsockbuf".as_ptr(),
+            (&raw mut largest).cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    (rc == 0 && len == size_of::<i32>()).then_some(largest)
+}
+
 /// The user's own folder for temporary files, with a slash at its end. `TMPDIR` does not count.
 #[cfg(target_os = "macos")]
 pub(crate) fn temporary_folder() -> Option<Vec<u8>> {
@@ -238,6 +256,8 @@ mod java {
     pub(super) const ELOOP: i32 = 40;
     pub(super) const EILSEQ: i32 = 84;
     #[cfg(any(target_os = "macos", test))]
+    pub(super) const EADDRNOTAVAIL: i32 = 99;
+    #[cfg(any(target_os = "macos", test))]
     pub(super) const ECONNRESET: i32 = 104;
     #[cfg(any(target_os = "macos", test))]
     pub(super) const ETIMEDOUT: i32 = 110;
@@ -266,7 +286,7 @@ const _: () = assert!(
 
 /// macOS's numbers for the three errors that differ, each with Java's (`errno.h`).
 #[cfg(any(target_os = "macos", test))]
-pub(crate) const MACOS_ERRNOS: [(i32, i32); 7] = [
+pub(crate) const MACOS_ERRNOS: [(i32, i32); 8] = [
     (66, java::ENOTEMPTY),
     (62, java::ELOOP),
     (92, java::EILSEQ),
@@ -274,6 +294,7 @@ pub(crate) const MACOS_ERRNOS: [(i32, i32); 7] = [
     (60, java::ETIMEDOUT),
     (61, java::ECONNREFUSED),
     (65, java::EHOSTUNREACH),
+    (49, java::EADDRNOTAVAIL),
 ];
 #[cfg(target_os = "macos")]
 const _: () = assert!(
@@ -284,6 +305,7 @@ const _: () = assert!(
         && libc::ETIMEDOUT == MACOS_ERRNOS[4].0
         && libc::ECONNREFUSED == MACOS_ERRNOS[5].0
         && libc::EHOSTUNREACH == MACOS_ERRNOS[6].0
+        && libc::EADDRNOTAVAIL == MACOS_ERRNOS[7].0
 );
 
 /// Turns the system's error number into the one Java code knows, and back again.
@@ -571,7 +593,8 @@ mod tests {
                 java::ECONNRESET,
                 java::ETIMEDOUT,
                 java::ECONNREFUSED,
-                java::EHOSTUNREACH
+                java::EHOSTUNREACH,
+                java::EADDRNOTAVAIL
             ]
         );
         for (host, java) in MACOS_ERRNOS {
@@ -594,6 +617,7 @@ mod tests {
         let source = include_str!("../../../jstdlib/brolga/internal/NativeSockets.java");
         for (name, number) in [
             ("EINVAL", java::EINVAL),
+            ("EADDRNOTAVAIL", java::EADDRNOTAVAIL),
             ("ECONNRESET", java::ECONNRESET),
             ("ETIMEDOUT", java::ETIMEDOUT),
             ("ECONNREFUSED", java::ECONNREFUSED),

@@ -235,6 +235,9 @@ pub(super) fn run(job: Job<OwnedFd>) {
         // With a linger time set, `close` returns once the peer has the data or the time is up.
         Job::Close(socket) => {
             sys::shut_down_output(socket.as_raw_fd());
+            // macOS does not wait in the close of a socket that is not blocking.
+            #[cfg(target_os = "macos")]
+            sys::set_nonblocking(socket.as_raw_fd(), false).expect("an open socket");
             drop(socket);
         }
         Job::Run(work) => (work.0)(),

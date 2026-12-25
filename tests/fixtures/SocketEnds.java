@@ -1,3 +1,5 @@
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -20,6 +22,12 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public class SocketEnds {
     static final InetAddress LOOP = InetAddress.getLoopbackAddress();
+
+    /**
+     * Whether a connection waits when the listener's queue is full. macOS resets it at once, and
+     * has no `/proc`, which {@link #onItsWay} reads.
+     */
+    static final boolean FULL_QUEUE_WAITS = new File("/proc/net/tcp").exists();
 
     interface Action {
         Object run() throws Exception;
@@ -363,7 +371,9 @@ public class SocketEnds {
         behindAnother();
         platformInterrupt();
         virtualInterrupt();
-        connecting();
+        if (FULL_QUEUE_WAITS) {
+            connecting();
+        }
 
         // The end of main ends the program beside daemon threads that wait.
         ServerSocket server = new ServerSocket(0, 50, LOOP);
