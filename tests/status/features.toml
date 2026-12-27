@@ -1833,6 +1833,15 @@ decision = "0182"
 run_probes = ["SocketExtendedOptions"]
 
 [[difference]]
+row = "TCP sockets"
+category = "allowed"
+text = "On macOS, `Socket.setSoLinger` and `SO_LINGER` take seconds, as documented, and a time over 327 seconds, the most the system takes, sets that. OpenJDK takes the number for hundredths of a second there, so a close can return before the data is sent."
+decision = "0077"
+quote = "Enable/disable SO_LINGER with the specified linger time in seconds."
+page = "java.base/java/net/Socket.html"
+tests = ["crates/brolgac/tests/differential/io.rs::a_linger_time_is_in_seconds_up_to_the_systems_longest"]
+
+[[difference]]
 row = "HTTP server (`com.sun.net.httpserver`)"
 category = "unsupported"
 text = "The server reads a request strictly by RFC 9110 and RFC 9112. It answers `400` and closes the connection for a request that breaks their grammar or that two readers could take differently, and `505` for a version other than 1.x. A target with a fragment, one that neither starts with `/` nor has a scheme, and an opaque one such as `urn:x` are answered `400`; `OPTIONS *` and a `CONNECT` to `host:port` are answered `404`, as no context can have them. For a target in absolute form that has an authority, the request's `Host` header is that authority (RFC 9112, 3.2.2), and an empty path means `/`, in the request's URI too. A tab inside a header value stays a tab. A chunked body may end in trailer fields, which are read and dropped, and well formed chunk extensions are ignored."

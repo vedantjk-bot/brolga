@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetAddress;
-import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
@@ -37,9 +36,10 @@ public final class Upstream {
         boolean log = args.length < 2;
         InetAddress loopback = InetAddress.getLoopbackAddress();
         try (ServerSocket server = new ServerSocket(0, 1024, loopback);
-                // Bound and not listening: the port stays taken and refuses.
-                Socket refusing = new Socket()) {
-            refusing.bind(new InetSocketAddress(loopback, 0));
+                // The near port of an open connection stays taken and refuses. One that is only bound
+                // refuses on Linux, but on macOS a connect to it waits about 8 seconds and gives up.
+                ServerSocket other = new ServerSocket(0, 1, loopback);
+                Socket refusing = new Socket(loopback, other.getLocalPort())) {
             Files.writeString(Path.of(args[0]),
                     server.getLocalPort() + " " + refusing.getLocalPort() + "\n");
             for (int connection = 1; ; connection++) {

@@ -6,6 +6,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -91,6 +92,13 @@ public final class Relay {
                         refuse(client, 408);
                     } else {
                         log("idle");
+                    }
+                    return;
+                } catch (SocketException left) {
+                    // The answer went to a client that had left. On macOS the read after it then
+                    // finds the end or a reset, whichever is there first, also on the JVM.
+                    if (requests.started()) {
+                        throw left;
                     }
                     return;
                 }

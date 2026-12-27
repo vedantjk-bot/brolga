@@ -821,9 +821,18 @@ mod tests {
         // SAFETY: The descriptor comes from a socket that gives it up.
         let near = unsafe { OwnedFd::from_raw_fd(near.into_raw_fd()) };
         sys::set_nonblocking(near.as_raw_fd(), true).expect("a socket");
-        while sys::send(near.as_raw_fd(), &[0; 1 << 16], 0).is_ok() {}
-        let second = if cfg!(target_os = "macos") { 100 } else { 1 };
-        sys::set_linger(near.as_raw_fd(), Some(second)).expect("a socket");
+        // The peer's room can grow after the first refusal, on macOS often enough to take all of it.
+        // A close then has nothing to wait for.
+        let mut refused = 0;
+        while refused < 5 {
+            if sys::send(near.as_raw_fd(), &[0; 1 << 16], 0).is_ok() {
+                refused = 0;
+            } else {
+                refused += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+        sys::set_linger(near.as_raw_fd(), Some(1)).expect("a socket");
         let started = Monotonic.now();
         let op = poller.submit(Job::Close(near)).expect("a thread");
         let got = complete(&mut poller, &mut Vec::new(), op);

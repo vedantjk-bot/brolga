@@ -77,6 +77,8 @@ public class SocketOptionValues {
     static void generic(String label, Socket s) {
         for (var o : ALL) {
             Object[] values = o.type() == Boolean.class ? new Object[] {true, false, null, 1}
+                    // SocketLinger has the longer linger times, where macOS has a limit.
+                    : o == StandardSocketOptions.SO_LINGER ? new Object[] {-5, -1, 0, 1, null, "x", 256}
                     : o.type() == Integer.class ? new Object[] {-5, -1, 0, 1, 5000, 100000, null, "x", 256} : new Object[] {null};
             for (Object v : values) q(label + " set " + o.name() + " " + v, () -> set(s, o, v));
         }
