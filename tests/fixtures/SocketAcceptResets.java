@@ -10,6 +10,12 @@ public class SocketAcceptResets {
         try (Socket peer = new Socket(loop, port)) {
             peer.setSoLinger(true, 0);
         }
+        // macOS delivers the reset a moment later, even over loopback, and accept must come after it.
+        try {
+            Thread.sleep(100);
+        } catch (InterruptedException unexpected) {
+            throw new IOException(unexpected);
+        }
     }
 
     static void run(String[] args) throws Exception {
