@@ -542,16 +542,10 @@ why = "the two lists --agents.md points to"
 names = ["Differences", "LeftOut"]
 
 [[approved]]
-sort = "json"
-by = "#163"
-why = "A finding for sockets on a system that has none yet, and the system it names."
-names = ["FindingKind.SocketsUnsupported", "FindingKind.SocketsUnsupported.system"]
-
-[[approved]]
 sort = "explanation"
 by = "#163"
-why = "Sockets, and the finding for a system that has none yet."
-names = ["Sockets", "SocketsUnsupported"]
+why = "Sockets."
+names = ["Sockets"]
 
 [[approved]]
 sort = "explanation"

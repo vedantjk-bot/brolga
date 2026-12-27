@@ -2108,9 +2108,13 @@ fn a_failed_read_leaves_a_buffered_reader_as_on_openjdk() {
 /// Reads literals and bytes, classifies and compares addresses, with no socket.
 #[test]
 fn socket_addresses_are_read_and_compared_as_on_openjdk() {
-    if on_linux("needs a macOS port: name lookups are refused there") {
-        assert_fixture_parity_all_modes("SocketAddresses", &[]);
-    }
+    assert_fixture_parity_all_modes("SocketAddresses", &[]);
+}
+
+/// Lookups that the system's own resolver answers: a name it has and names it cannot have.
+#[test]
+fn a_local_name_and_an_unknown_one_are_looked_up_as_on_openjdk() {
+    assert_fixture_parity_all_modes("SocketLocalNames", &[]);
 }
 
 /// Runs a fixture with the library built from `source` in front of the system, in a fresh working
@@ -2193,7 +2197,7 @@ fn resolver_fifos(dir: &Path) {
 /// reach the resolver counted by what it logs.
 #[test]
 fn names_are_looked_up_as_on_openjdk() {
-    if on_linux("needs a macOS port: name lookups are refused there") {
+    if on_linux("needs a macOS port: the resolver is stood in for with `LD_PRELOAD`") {
         assert_resolver_parity(
             "SocketNames",
             "two.invalid",
@@ -2206,7 +2210,7 @@ fn names_are_looked_up_as_on_openjdk() {
 /// The cache times of `networkaddress.cache.*`, each set in a run of its own.
 #[test]
 fn security_properties_set_how_long_a_name_is_kept() {
-    if on_linux("needs a macOS port: name lookups are refused there") {
+    if on_linux("needs a macOS port: the resolver is stood in for with `LD_PRELOAD`") {
         assert_resolver_parity(
             "SecurityNameCache",
             "two.invalid",
@@ -2228,8 +2232,8 @@ fn security_properties_set_how_long_a_name_is_kept() {
 /// resolves as it does here, to another address than loopback's, and not at all.
 #[test]
 fn a_connect_to_the_wildcard_address_goes_where_it_does_on_openjdk() {
-    if on_linux("needs a macOS port: sockets are refused there") {
-        assert_fixture_parity_all_modes("SocketWildcard", &[]);
+    assert_fixture_parity_all_modes("SocketWildcard", &[]);
+    if on_linux("needs a macOS port: the resolver is stood in for with `LD_PRELOAD`") {
         assert_resolver_parity("SocketWildcard", "two.invalid", &[&[]], &[]);
         assert_resolver_parity("SocketWildcard", "nosuch.invalid", &[&[]], &[]);
         // The lookup is kept a while, so each of these has a run of its own.
@@ -2253,7 +2257,7 @@ fn a_connect_to_the_wildcard_address_goes_where_it_does_on_openjdk() {
 
 #[test]
 fn a_lookup_holds_only_the_threads_that_want_its_answer_as_on_openjdk() {
-    if on_linux("needs a macOS port: name lookups are refused there") {
+    if on_linux("needs a macOS port: the resolver is stood in for with `LD_PRELOAD`") {
         assert_resolver_parity("SocketLookups", "two.invalid", &[&[]], &[]);
         assert_resolver_parity(
             "SocketLookups",
@@ -2266,14 +2270,12 @@ fn a_lookup_holds_only_the_threads_that_want_its_answer_as_on_openjdk() {
 
 #[test]
 fn socket_options_read_back_as_on_openjdk() {
-    if on_linux("needs a macOS port: sockets are refused there") {
-        assert_fixture_parity_all_modes("SocketOptionValues", &[]);
-    }
+    assert_fixture_parity_all_modes("SocketOptionValues", &[]);
 }
 
 #[test]
 fn an_option_the_system_refuses_throws_as_on_openjdk() {
-    if on_linux("needs a macOS port: sockets are refused there") {
+    if on_linux("needs a macOS port: options are refused with `LD_PRELOAD`") {
         assert_preload_parity(
             "SocketRefused",
             include_str!("refused_options.c"),
@@ -2286,49 +2288,182 @@ fn an_option_the_system_refuses_throws_as_on_openjdk() {
 
 #[test]
 fn shut_down_streams_and_urgent_data_behave_as_on_openjdk() {
-    if on_linux("needs a macOS port: sockets are refused there") {
-        assert_fixture_parity_all_modes("SocketShutdown", &[]);
-        assert_fixture_parity_all_modes("SocketShutdown", &[("JRT_GC_STRESS", "1")]);
-    }
+    assert_fixture_parity_all_modes("SocketShutdown", &[]);
+    assert_fixture_parity_all_modes("SocketShutdown", &[("JRT_GC_STRESS", "1")]);
 }
 
 /// A program with no threads makes plain blocking calls.
 #[test]
 fn one_thread_talks_to_itself_over_loopback_as_on_openjdk() {
-    if on_linux("needs a macOS port: sockets are refused there") {
-        assert_fixture_parity_all_modes("SocketLoopback", &[]);
-    }
+    assert_fixture_parity_all_modes("SocketLoopback", &[]);
 }
 
 #[test]
 fn socket_calls_that_cannot_be_made_throw_as_on_openjdk() {
-    if on_linux("needs a macOS port: sockets are refused there") {
-        assert_fixture_parity_all_modes("SocketErrors", &[]);
-    }
+    assert_fixture_parity_all_modes("SocketErrors", &[]);
 }
 
 /// Waits for connections, bytes and room, beside a thread that keeps running.
 #[test]
 fn threads_wait_on_sockets_beside_running_threads_as_on_openjdk() {
-    if on_linux("needs a macOS port: sockets are refused there") {
-        assert_fixture_parity_all_modes("SocketThreads", &[]);
-    }
+    assert_fixture_parity_all_modes("SocketThreads", &[]);
 }
 
 #[test]
 fn a_close_an_interrupt_and_a_time_limit_end_socket_calls_as_on_openjdk() {
-    if on_linux("needs a macOS port: sockets are refused there") {
-        assert_fixture_parity_all_modes("SocketEnds", &[]);
+    assert_fixture_parity_all_modes("SocketEnds", &[]);
+}
+
+/// Plain and scheduler accept paths, default and IPv4-only sockets, with and without a deadline.
+#[test]
+fn reset_peers_leave_socket_accept_usable_as_on_openjdk() {
+    let work = TempDir::new().expect("a fixture folder");
+    compile_java_stages(
+        &[vec![fixtures_dir().join("SocketAcceptResets.java")]],
+        work.path(),
+    );
+    for entry in ["SocketAcceptResets", "SocketAcceptResetThreads"] {
+        assert_class_dir_parity_in(
+            work.path(),
+            entry,
+            &[
+                Invocation::default(),
+                Invocation {
+                    args: &["ipv4"],
+                    ..Default::default()
+                },
+            ],
+            Default::default(),
+            None,
+            IrText::Drop,
+        );
+    }
+}
+
+/// The first connect is observed in Linux's TCP tables before a second is queued.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a pending connect is observed in `/proc/net/tcp` and `/proc/net/tcp6`"
+)]
+fn a_second_socket_connect_waits_for_the_first_as_on_openjdk() {
+    assert_fixture_parity_all_modes("SocketSecondConnect", &[]);
+}
+
+/// A fault-injected library closes accepted handles before and after constructor adoption.
+#[test]
+fn failed_socket_accept_construction_closes_its_handle_once() {
+    use super::common::{assert_class_dir_parity_with_library, javac_command, stdlib_dir};
+    use crate::CachedJavac;
+    use ristretto_classfile::ClassFile;
+
+    let source = TempDir::new().expect("fault-injected sources");
+    let patch = TempDir::new().expect("fault-injected library classes");
+    let app = TempDir::new().expect("ownership fixture classes");
+    let faults = fixtures_dir().join("library/brolga/internal/AcceptFaults.java");
+    let mut sources = Vec::new();
+    for name in ["Socket", "ServerSocket", "SocketHandle"] {
+        let mut text =
+            fs::read_to_string(workspace_root().join(format!("jstdlib/java/net/{name}.java")))
+                .expect("socket source");
+        if name == "SocketHandle" {
+            for (needle, injected) in [
+                (
+                    "    static InetAddress address(byte[] bytes, int[] out) {",
+                    "brolga.internal.AcceptFaults.address();",
+                ),
+                (
+                    "    void localName(byte[] address, int[] out) throws SocketException {",
+                    "brolga.internal.AcceptFaults.localName();",
+                ),
+                (
+                    "            int result = NativeSockets.close(handle);",
+                    "brolga.internal.AcceptFaults.closed();",
+                ),
+            ] {
+                assert_eq!(text.matches(needle).count(), 1, "one fault injection point");
+                text = text.replacen(needle, &format!("{needle}\n        {injected}"), 1);
+            }
+        }
+        let path = source.path().join(format!("{name}.java"));
+        fs::write(&path, text).expect("injected source");
+        sources.push(path);
+    }
+    let compiled = javac_command()
+        .args(["-proc:none", "-g", "--patch-module"])
+        .arg(format!(
+            "java.base={}:{}",
+            stdlib_dir().display(),
+            source.path().display()
+        ))
+        .arg("-d")
+        .arg(patch.path())
+        .args(&sources)
+        .arg(&faults)
+        .cached_output()
+        .expect("compile injected library");
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    fs::create_dir_all(app.path().join("brolga/internal")).expect("fixture package");
+    let mut library = stdlib_classes().to_vec();
+    let mut replacements = Vec::new();
+    collect_files_with_ext(patch.path(), "class", &mut replacements);
+    replacements.sort();
+    let mut replaced = 0;
+    for path in replacements {
+        let bytes = fs::read(&path).expect("injected class");
+        let class = ClassFile::from_bytes(&bytes).expect("class file");
+        let name = class.class_name().expect("class name").to_rust_string();
+        if name.starts_with("brolga/internal/AcceptFault") {
+            fs::write(app.path().join(format!("{name}.class")), bytes).expect("fixture class");
+        } else {
+            let old = library
+                .iter_mut()
+                .find(|old| {
+                    ClassFile::from_bytes(old)
+                        .expect("library class")
+                        .class_name()
+                        .expect("library class name")
+                        .to_rust_string()
+                        == name
+                })
+                .expect("replacement has a library original");
+            *old = bytes;
+            replaced += 1;
+        }
+    }
+    assert!(replaced >= 3, "all three socket classes are replaced");
+    for entry in [
+        "brolga/internal/AcceptFaults",
+        "brolga/internal/AcceptFaultThreads",
+    ] {
+        assert_class_dir_parity_with_library(
+            app.path(),
+            entry,
+            &[
+                Invocation {
+                    jvm_options: &["-Daccept.oracle=true"],
+                    ..Default::default()
+                },
+                Invocation {
+                    args: &["ipv4"],
+                    jvm_options: &["-Daccept.oracle=true"],
+                    ..Default::default()
+                },
+            ],
+            &library,
+        );
     }
 }
 
 /// A collection moves nothing and frees nothing that a waiting call uses.
 #[test]
 fn a_collection_beside_waiting_socket_calls_leaves_their_arrays() {
-    if on_linux("needs a macOS port: sockets are refused there") {
-        assert_fixture_parity_all_modes("SocketCollect", &[]);
-        assert_fixture_parity_all_modes("SocketCollect", &[("JRT_GC_STRESS", "1")]);
-    }
+    assert_fixture_parity_all_modes("SocketCollect", &[]);
+    assert_fixture_parity_all_modes("SocketCollect", &[("JRT_GC_STRESS", "1")]);
 }
 
 #[test]

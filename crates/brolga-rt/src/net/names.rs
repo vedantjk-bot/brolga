@@ -25,6 +25,19 @@ thread_local! {
 /// A lookup's answer, or the `EAI` code it failed with.
 type Found = Result<Vec<u8>, i32>;
 
+/// The sign of the system's `EAI` codes: negative on Linux, positive on macOS.
+const EAI_SIGN: i32 = libc::EAI_NONAME.signum();
+
+/// An `EAI` code as Java code gets it, negative, so that it is no length.
+fn negative(code: i32) -> i32 {
+    -code.abs()
+}
+
+/// The system's code of [`negative`]'s, for a system whose codes have the sign `sign`.
+fn system_code(code: i32, sign: i32) -> i32 {
+    code.abs() * sign
+}
+
 /// Runs `lookup`, on a helper when other threads can run meanwhile, and keeps what it found for
 /// [`jrt_names_answer`]. Returns its length, or the code.
 fn ask(lookup: impl FnOnce() -> Found + Send + 'static) -> i32 {
@@ -48,7 +61,7 @@ fn ask(lookup: impl FnOnce() -> Found + Send + 'static) -> i32 {
             ANSWER.set(answer);
             length
         }
-        Err(code) => code,
+        Err(code) => negative(code),
     }
 }
 
@@ -225,11 +238,25 @@ pub unsafe extern "C" fn jrt_names_host(into: *mut JrtObjectHeader) -> i32 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_names_error(code: i32, into: *mut JrtObjectHeader) -> i32 {
     // SAFETY: `gai_strerror` returns a constant string for any code.
-    let text = unsafe { CStr::from_ptr(libc::gai_strerror(code)) }.to_bytes();
+    let text =
+        unsafe { CStr::from_ptr(libc::gai_strerror(system_code(code, EAI_SIGN))) }.to_bytes();
     // SAFETY: The caller's.
     let (_, room) = unsafe { payload(into) };
     let length = text.len().min(room);
     // SAFETY: The caller's.
     unsafe { fill(into, &text[..length]) };
     i32::try_from(length).expect("a short message")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_code_of_either_sign_crosses_as_negative_and_comes_back() {
+        for (code, sign) in [(-2, -1), (8, 1)] {
+            assert!(negative(code) < 0);
+            assert_eq!(system_code(negative(code), sign), code);
+        }
+    }
 }

@@ -8,13 +8,20 @@
 
 pub(crate) mod calls;
 #[cfg(target_os = "linux")]
-pub(crate) mod epoll;
+mod epoll;
 #[cfg(test)]
 pub(crate) mod fake;
-#[cfg(target_os = "linux")]
 mod helper;
-#[cfg(target_os = "linux")]
+#[cfg(target_os = "macos")]
+mod kqueue;
 pub(crate) mod paths;
+pub(crate) mod ready;
+
+/// The system's backend.
+#[cfg(target_os = "linux")]
+pub(crate) type Poller = ready::Ready<epoll::Epoll>;
+#[cfg(target_os = "macos")]
+pub(crate) type Poller = ready::Ready<kqueue::Kqueue>;
 
 use std::{
     net::SocketAddr,

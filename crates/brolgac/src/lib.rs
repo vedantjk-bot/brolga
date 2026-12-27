@@ -672,7 +672,6 @@ fn prune_to_reachable(
         lifted,
         layout.view(&lifted.metadata),
         &reach.methods,
-        platform,
     ));
     if !findings.is_empty() {
         return Err(CompilerError::Unsupported(check::in_listing_order(

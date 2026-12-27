@@ -264,7 +264,7 @@ fn signal_just_before_waits(program: &WaitWindow, waits: &[(&str, &str)]) {
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "needs a macOS port: sockets are supported on Linux only"
+    ignore = "needs a macOS port: the peer is an `LD_PRELOAD` shim around `recv`, `accept4` and `send`"
 )]
 fn what_reaches_a_socket_between_a_try_and_a_wait_is_not_lost() {
     let program = WaitWindow::of("SocketWindow");

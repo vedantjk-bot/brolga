@@ -443,9 +443,6 @@ fn tasks_without_a_start_report_none_live() {
 /// as a deadlock.
 #[test]
 fn a_program_that_waits_on_a_socket_ends_at_a_signal_as_on_openjdk() {
-    if !on_linux("needs a macOS port: sockets are refused there") {
-        return;
-    }
     let program = TaskProgram::build("SocketSignals");
     let ended = |output: &Output| {
         let by_signal = output.status.signal().map(|signal| 128 + signal);
@@ -470,7 +467,9 @@ fn a_program_that_waits_on_a_socket_ends_at_a_signal_as_on_openjdk() {
         let jvm = signal_once_ready(program.jvm_command(&[mode]), |_| ());
         assert_eq!(ended(&jvm), expected, "{mode} on the JVM: {jvm:?}");
         let native = run_signalled_after(&program, &[mode], &[], |pid| {
-            if mode == "linger-hook" {
+            if mode == "linger-hook"
+                && on_linux("needs a macOS port: threads are counted in `/proc/{pid}/task`")
+            {
                 let threads = fs::read_dir(format!("/proc/{pid}/task"))
                     .expect("the program runs")
                     .count();

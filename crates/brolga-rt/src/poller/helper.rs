@@ -5,12 +5,12 @@
 use std::{
     collections::VecDeque,
     mem::MaybeUninit,
-    os::fd::{AsRawFd, OwnedFd},
+    os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
     ptr,
     sync::{Arc, Condvar, Mutex, MutexGuard},
 };
 
-use super::{Job, OpId};
+use super::{Errno, Job, OpId};
 use crate::net::sys;
 
 /// Enough for a system call and the C library's name lookup.
@@ -26,11 +26,85 @@ struct State {
     ending: bool,
 }
 
+/// What a thread rings to end the poller's wait. The threads share it, so it stays open for as
+/// long as one of them can ring.
+struct Bell {
+    /// The descriptor the poller watches: an `eventfd`, or the read end of a pipe.
+    ready: OwnedFd,
+    #[cfg(target_os = "macos")]
+    ring: OwnedFd,
+}
+
+/// A new descriptor, above the standard three, of a number a call just returned.
+fn own(fd: RawFd) -> Result<OwnedFd, Errno> {
+    // SAFETY: The descriptor is new and nothing else owns it.
+    sys::above_standard(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+#[cfg(target_os = "linux")]
+impl Bell {
+    fn new() -> Result<Self, Errno> {
+        // SAFETY: `eventfd` has no preconditions.
+        let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
+        if fd < 0 {
+            return Err(sys::errno());
+        }
+        Ok(Self { ready: own(fd)? })
+    }
+
+    fn ring(&self) {
+        let one = 1_u64;
+        // SAFETY: An `eventfd` takes eight bytes. The write fails only when the count would
+        // overflow, and then the descriptor is readable already.
+        let _ = unsafe { libc::write(self.ready.as_raw_fd(), (&raw const one).cast(), 8) };
+    }
+
+    /// Makes the descriptor unreadable until the next ring.
+    fn clear(&self) {
+        let mut count = 0_u64;
+        // SAFETY: An `eventfd` gives eight bytes.
+        let _ = unsafe { libc::read(self.ready.as_raw_fd(), ptr::from_mut(&mut count).cast(), 8) };
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Bell {
+    fn new() -> Result<Self, Errno> {
+        let mut ends = [0; 2];
+        // SAFETY: `pipe` writes two descriptors into `ends`.
+        if unsafe { libc::pipe(ends.as_mut_ptr()) } != 0 {
+            return Err(sys::errno());
+        }
+        // Both are owned before either can fail, so none is left open.
+        let [ready, ring] = ends.map(own);
+        let (ready, ring) = (ready?, ring?);
+        for end in [&ready, &ring] {
+            sys::close_on_exec(end.as_raw_fd())?;
+            sys::set_nonblocking(end.as_raw_fd(), true)?;
+        }
+        Ok(Self { ready, ring })
+    }
+
+    fn ring(&self) {
+        // The write fails only when the pipe is full, and then it is readable already.
+        // SAFETY: One byte from a live buffer.
+        let _ = unsafe { libc::write(self.ring.as_raw_fd(), b"r".as_ptr().cast(), 1) };
+    }
+
+    /// Takes what was rung. More than the buffer holds leaves the pipe readable, so the next
+    /// collection takes the rest.
+    fn clear(&self) {
+        let mut bytes = [0_u8; 64];
+        // SAFETY: The read writes only into `bytes`.
+        let _ = unsafe { libc::read(self.ready.as_raw_fd(), bytes.as_mut_ptr().cast(), 64) };
+    }
+}
+
 struct Shared {
     state: Mutex<State>,
     more: Condvar,
-    /// An `eventfd`, written after each job.
-    ready: OwnedFd,
+    /// Rung after each job.
+    bell: Bell,
 }
 
 impl Shared {
@@ -42,19 +116,20 @@ impl Shared {
 pub(crate) struct Helpers(Arc<Shared>);
 
 impl Helpers {
-    /// `ready` is an `eventfd` that the caller watches.
-    pub(crate) fn new(ready: OwnedFd) -> Self {
+    pub(crate) fn new() -> Result<Self, Errno> {
+        let bell = Bell::new()?;
         // Here no helper has started, and `setlocale` may not run beside one.
         crate::stdio::locale_codeset();
-        Self(Arc::new(Shared {
+        Ok(Self(Arc::new(Shared {
             state: Mutex::default(),
             more: Condvar::new(),
-            ready,
-        }))
+            bell,
+        })))
     }
 
-    pub(crate) fn ready_fd(&self) -> &OwnedFd {
-        &self.0.ready
+    /// The descriptor that is readable once a job has ended.
+    pub(crate) fn ready_fd(&self) -> RawFd {
+        self.0.bell.ready.as_raw_fd()
     }
 
     /// Gives `job` to an idle thread, or to a new one. A job never waits for another to end,
@@ -71,6 +146,8 @@ impl Helpers {
 
     /// The operations whose jobs have ended since the last call.
     pub(crate) fn take_done(&self) -> Vec<OpId> {
+        // Cleared before the list is taken, so a job that ends after that rings again.
+        self.0.bell.clear();
         std::mem::take(&mut self.0.state().done)
     }
 }
@@ -149,10 +226,7 @@ extern "C" fn work(shared: *mut libc::c_void) -> *mut libc::c_void {
         run(job);
         state = shared.state();
         state.done.push(op);
-        let one = 1_u64;
-        // SAFETY: An `eventfd` takes eight bytes. The write fails only when the count would
-        // overflow, and then the descriptor is readable already.
-        let _ = unsafe { libc::write(shared.ready.as_raw_fd(), (&raw const one).cast(), 8) };
+        shared.bell.ring();
     }
 }
 

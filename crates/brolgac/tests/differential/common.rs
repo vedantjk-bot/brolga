@@ -995,6 +995,7 @@ pub(crate) fn assert_class_dir_parity_in(
         ir,
         ExpectedExit::Any,
         |_, what, actual, jvm| assert_same_output(what, actual, jvm),
+        stdlib_classes(),
     )
 }
 
@@ -1017,6 +1018,7 @@ pub(crate) fn assert_class_dir_parity_in_with(
         ir,
         ExpectedExit::Any,
         compare,
+        stdlib_classes(),
     )
 }
 
@@ -1038,6 +1040,27 @@ pub(crate) fn assert_class_dir_success_in(
         ir,
         ExpectedExit::Success,
         |_, what, actual, jvm| assert_same_output(what, actual, jvm),
+        stdlib_classes(),
+    )
+}
+
+/// Uses the same JVM/AOT/JIT checks with test-built replacements for library classes.
+pub(crate) fn assert_class_dir_parity_with_library(
+    class_dir: &Path,
+    entry: &str,
+    invocations: &[Invocation<'_>],
+    library: &[Vec<u8>],
+) -> (CompileArtifacts, CompileArtifacts) {
+    assert_class_dir_with_exit_in(
+        class_dir,
+        entry,
+        invocations,
+        ProgramSettings::default(),
+        None,
+        IrText::Drop,
+        ExpectedExit::Success,
+        |_, what, actual, jvm| assert_same_output(what, actual, jvm),
+        library,
     )
 }
 
@@ -1048,7 +1071,7 @@ enum ExpectedExit {
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "one private body for three public shapes"
+    reason = "one private body for ordinary and fault-injected parity checks"
 )]
 fn assert_class_dir_with_exit_in(
     class_dir: &Path,
@@ -1059,6 +1082,7 @@ fn assert_class_dir_with_exit_in(
     ir: IrText,
     exit: ExpectedExit,
     compare: fn(&Invocation<'_>, &str, &std::process::Output, &std::process::Output),
+    library: &[Vec<u8>],
 ) -> (CompileArtifacts, CompileArtifacts) {
     let enable = settings.assertions == Assertions::Enabled;
     let limits = settings.limits;
@@ -1123,7 +1147,7 @@ fn assert_class_dir_with_exit_in(
     collect_files_with_ext(class_dir, "class", &mut app_classes);
     app_classes.sort();
     assert!(!app_classes.is_empty(), "no .class files for {entry}");
-    let mut class_binaries: Vec<Vec<u8>> = stdlib_classes().to_vec();
+    let mut class_binaries: Vec<Vec<u8>> = library.to_vec();
     for p in &app_classes {
         class_binaries.push(fs::read(p).expect("failed to read .class file"));
     }
@@ -1132,7 +1156,7 @@ fn assert_class_dir_with_exit_in(
     let stdlib_dir = exe_dir.path().join("jstdlib");
     fs::create_dir_all(&stdlib_dir).expect("failed to create jstdlib dir");
     let mut jit_inputs = Vec::new();
-    for (idx, bytes) in stdlib_classes().iter().enumerate() {
+    for (idx, bytes) in library.iter().enumerate() {
         let p = stdlib_dir.join(format!("stdlib_{idx}.class"));
         fs::write(&p, bytes).expect("failed to write jstdlib .class file");
         jit_inputs.push(p);

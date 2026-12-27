@@ -11,22 +11,14 @@
 //! [`INTERRUPTED`], when it fails. An address crosses as the 4 or 16 bytes of the Java array, a
 //! port and a scope id.
 
-#[cfg(target_os = "linux")]
 mod blocking;
-#[cfg_attr(target_os = "linux", path = "linux.rs")]
-#[cfg_attr(not(target_os = "linux"), path = "refused.rs")]
 mod entries;
-#[cfg(unix)]
 mod interfaces;
-#[cfg(target_os = "linux")]
 mod names;
-#[cfg(target_os = "linux")]
 pub(crate) mod sys;
 
 pub use entries::*;
-#[cfg(unix)]
 pub use interfaces::jrt_interface_scope;
-#[cfg(target_os = "linux")]
 pub use names::*;
 
 /// The handle was closed, before the call or while it waited.
@@ -44,7 +36,7 @@ pub const OPTION_KEEP_ALIVE: i32 = 3;
 pub const OPTION_LINGER: i32 = 4;
 pub const OPTION_REUSE_PORT: i32 = 5;
 pub const OPTION_OOB_INLINE: i32 = 6;
-/// The buffer sizes are half what Linux reports, which counts its own bookkeeping.
+/// Linux reports twice the buffer size that was set, counting its own bookkeeping.
 pub const OPTION_SEND_BUFFER: i32 = 7;
 pub const OPTION_RECEIVE_BUFFER: i32 = 8;
 pub const OPTION_TRAFFIC_CLASS: i32 = 9;

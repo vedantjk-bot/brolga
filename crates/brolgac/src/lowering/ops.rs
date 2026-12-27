@@ -42,7 +42,7 @@ use pliron::{
 };
 
 use super::{
-    InterfaceClasses, MAX_INLINE_RANGE_TESTS, NATIVE_NAMES, NATIVE_SOCKETS,
+    InterfaceClasses, MAX_INLINE_RANGE_TESTS,
     calls::{
         CallTarget, CallableFuncs, InlineStringCall, SymbolSet, classify_interface,
         classify_special, classify_static, classify_virtual,
@@ -111,9 +111,6 @@ pub(super) struct LowerCx<'a> {
     /// What a receiver check tests inline, by interface id.
     pub implementers: &'a InterfaceClasses,
     pub java_threads: JavaThreads,
-    /// The system the program is built for, when it has no sockets and a check starts from an
-    /// entry point.
-    pub no_sockets: Option<&'static str>,
     pub class_words: ClassWords,
 }
 
@@ -223,7 +220,6 @@ impl<'a> LowerCx<'a> {
             layout: self.layout,
             funcs: self.callable_funcs(),
             globals: self.defined_globals,
-            no_sockets: self.no_sockets,
         }
     }
 
@@ -1221,13 +1217,6 @@ impl LowerToJrt for JavaInvokeStaticOp {
     }
 
     fn gap(&self, ctx: &Context, names: &Names<'_>) -> Option<FindingKind> {
-        if let Some(system) = names.no_sockets
-            && [NATIVE_SOCKETS, NATIVE_NAMES].contains(&self.owner(ctx).as_str())
-        {
-            return Some(FindingKind::SocketsUnsupported {
-                system: system.to_owned(),
-            });
-        }
         self.target(ctx, names).into_gap()
     }
 }

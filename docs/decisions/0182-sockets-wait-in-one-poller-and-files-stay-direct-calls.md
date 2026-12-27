@@ -6,11 +6,11 @@
 
 ## Decision
 
-- **One wait.** In a program with threads, a thread that would block on a socket parks in the scheduler. When no thread can run, the runtime sleeps on one descriptor (`epoll` on Linux) until an operation makes progress, a timer runs out or a signal arrives.
+- **One wait.** In a program with threads, a thread that would block on a socket parks in the scheduler. When no thread can run, the runtime sleeps on one readiness descriptor (`epoll` on Linux, `kqueue` on macOS) until an operation makes progress, a timer runs out or a signal arrives. Every operation is tried first, and only one that has to wait is registered.
 - **Helper threads** make the calls that have no readiness form: a name lookup, a close with a positive linger, the opening of a FIFO. A helper runs no Java code and touches no Java heap.
 - **Regular files stay direct calls** on the thread that runs Java. This changes decision 0090, which gave them to a helper.
-- **The soft limit on open files** is raised to the hard limit when a program starts, as before this work. The first socket finds it raised.
-- **On macOS** a program that uses sockets is refused at build time until the poller has a `kqueue` side (#485).
+- **The soft limit on open files** is raised to the hard limit when a program starts (on macOS to 1,048,576 at most), as before this work. The first socket finds it raised.
+- **On macOS** sockets and name lookups work as on Linux. A buffer size that the system refuses is retried at half the size until one is accepted, which may be less than the largest it would take.
 - **`com.sun.net.httpserver`** wasn't part of this work, as an API of the JDK and not of Java SE. The owner reversed that on 2026-12-25 (#796). The library has its `HttpServer`, written from the API documentation, RFC 9110 and RFC 9112 over `ServerSocket`. It refuses requests that RFC 9112 calls invalid, and it limits the time and the memory that a client can take. What a client can make the server hold is bounded whatever state a request is in, at most twice the connection limit in places. A task that the program's executor drops is found by a collection. The server causes one when places run out, at most once a second and only for a task that has not begun for a second. `HttpsServer` waits for TLS (#798), and `SimpleFileServer` is not written.
 - **After a connection to the wildcard address** (`0.0.0.0` or `::`), `getInetAddress` has no host name. The JVM gives the machine's own name.
 - **Every program carries 520 bytes of strings** from the socket code, because the runtime is one codegen unit. Its machine code doesn't change, except for 656 bytes in a program with threads.

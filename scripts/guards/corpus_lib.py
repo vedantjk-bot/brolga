@@ -399,8 +399,6 @@ def describe_kind(kind):
         return text + missing_suffix(kind)
     if t == "NativeMethod":
         return f"native method {kind['owner']}.{kind['name']}{kind['descriptor']}"
-    if t == "SocketsUnsupported":
-        return f"sockets on {kind['system']}"
     if t == "UnresolvedField":
         scope = "static" if kind["is_static"] else "instance"
         return f"{scope} field {kind['owner']}.{kind['name']}:{kind['descriptor']}" + missing_suffix(kind)

@@ -305,6 +305,15 @@ final class SocketHandle {
         return (T) (name.type() == Boolean.class ? (Object) (value != 0) : (Object) value);
     }
 
+    /** Keeps the operation's exception when closing its handle also fails. */
+    void closeAfterFailure(Throwable failed) {
+        try {
+            close();
+        } catch (Throwable closing) {
+            failed.addSuppressed(closing);
+        }
+    }
+
     /** Ends every call that waits on the socket and closes it. A second close does nothing. */
     void close() throws IOException {
         if (closed) {

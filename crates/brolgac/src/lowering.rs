@@ -214,9 +214,6 @@ fn lower_java_to_jrt_impl(
         LowerMode::Check(scope) => scope,
     };
     let java_threads = scope.map_or(JavaThreads::One, |reach| reach.java_threads);
-    // Without an entry point nothing says that the program opens a socket, and the library's own
-    // code for them is no gap.
-    let no_sockets = scope.and_then(|_| crate::platform::host().without_sockets());
     let java_module = program.module;
     let metadata = &program.metadata;
 
@@ -357,7 +354,6 @@ fn lower_java_to_jrt_impl(
                 &defined_globals,
                 fail_fast,
                 java_threads,
-                no_sockets,
                 &mut findings,
                 &mut continuations,
                 calls,
@@ -646,7 +642,6 @@ fn lower_function(
     defined_globals: &FxHashSet<String>,
     fail_fast: bool,
     java_threads: JavaThreads,
-    no_sockets: Option<&'static str>,
     findings: &mut Vec<Finding>,
     continuations: &mut FxHashSet<Ptr<Operation>>,
     calls: &mut Vec<CallTarget>,
@@ -770,7 +765,6 @@ fn lower_function(
         call_targets,
         implementers,
         java_threads,
-        no_sockets,
         class_words,
     };
 

@@ -44,9 +44,9 @@ fn connect(
     if deadline.is_none() {
         return finish_connect(fd, address, deadline);
     }
-    set_blocking(fd, false)?;
+    sys::set_nonblocking(fd, true).map_err(Failure::Os)?;
     let result = finish_connect(fd, address, deadline);
-    set_blocking(fd, true)?;
+    sys::set_nonblocking(fd, false).map_err(Failure::Os)?;
     result
 }
 
@@ -74,15 +74,6 @@ fn finish_connect(
     }
 }
 
-fn set_blocking(fd: RawFd, blocking: bool) -> Result<(), Failure> {
-    let flags = if blocking { 0 } else { libc::O_NONBLOCK };
-    // SAFETY: Setting a socket's status flags has no preconditions.
-    if unsafe { libc::fcntl(fd, libc::F_SETFL, flags) } < 0 {
-        return Err(Failure::Os(sys::errno()));
-    }
-    Ok(())
-}
-
 pub(super) fn call(fd: RawFd, request: Request, timeout: u64) -> Result<Output<OwnedFd>, Failure> {
     let deadline = (timeout > 0).then(|| Instant::now() + Duration::from_millis(timeout));
     let wait = |events| match deadline {
@@ -92,8 +83,29 @@ pub(super) fn call(fd: RawFd, request: Request, timeout: u64) -> Result<Output<O
     let os = |error: Errno| Failure::Os(error);
     match request {
         Request::Accept => {
-            wait(libc::POLLIN)?;
-            let (new, peer) = sys::accept(fd, 0).map_err(os)?;
+            let accept = || {
+                sys::accept_loop(
+                    || {
+                        if deadline.is_some_and(|until| Instant::now() >= until) {
+                            Err(Failure::TimedOut)
+                        } else {
+                            wait(libc::POLLIN)
+                        }
+                    },
+                    || sys::accept(fd, false),
+                    deadline.is_some(),
+                    os,
+                )
+            };
+            let result = if deadline.is_some() {
+                sys::set_nonblocking(fd, true).map_err(os)?;
+                let result = accept();
+                sys::set_nonblocking(fd, false).map_err(os)?;
+                result
+            } else {
+                accept()
+            };
+            let (new, peer) = result?;
             Ok(Output::Accepted(new, peer))
         }
         Request::Connect(address) => {
@@ -120,5 +132,42 @@ pub(super) fn call(fd: RawFd, request: Request, timeout: u64) -> Result<Output<O
             }
             Ok(Output::Count(sent))
         }
+    }
+}
+
+#[cfg(all(test, not(miri)))]
+mod tests {
+    use super::*;
+    use std::{
+        net::{Ipv4Addr, TcpListener, TcpStream},
+        os::fd::AsRawFd,
+    };
+
+    fn blocking(fd: RawFd) -> bool {
+        // SAFETY: F_GETFL only reads the flags of this open descriptor.
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+        assert!(flags >= 0);
+        flags & libc::O_NONBLOCK == 0
+    }
+
+    #[test]
+    fn timed_accept_restores_the_listener_and_returns_a_blocking_connection() {
+        let _lock = crate::gc::TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let fd = listener.as_raw_fd();
+        assert!(matches!(
+            call(fd, Request::Accept, 2),
+            Err(Failure::TimedOut)
+        ));
+        assert!(blocking(fd));
+        let _peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let result = call(fd, Request::Accept, 1000).unwrap();
+        let Output::Accepted(accepted, _) = result else {
+            panic!("an accepted connection");
+        };
+        assert!(blocking(fd));
+        assert!(blocking(accepted.as_raw_fd()));
     }
 }

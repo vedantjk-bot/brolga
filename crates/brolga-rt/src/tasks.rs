@@ -46,7 +46,6 @@ use crate::{
     throw_guard::{self, TaskEntries},
 };
 
-#[cfg(target_os = "linux")]
 use crate::{poller::Direction, sched::IoWait};
 
 // The thin word's limit and count position, which compiled code's inline monitor paths use.
@@ -2454,14 +2453,12 @@ pub(crate) fn rooted<R>(root: *mut gc::JrtObjectHeader, switch: impl FnOnce() ->
 }
 
 /// The running task, in a program that can start one.
-#[cfg(target_os = "linux")]
 pub(crate) fn current_task() -> TaskRef {
     with_tasks(|t| t.sched.running())
 }
 
 /// Parks the running task until its I/O may have progressed, its time comes, or, for a virtual
 /// thread, it is interrupted. Returns which.
-#[cfg(target_os = "linux")]
 pub(crate) fn park_io(wait: IoWait, timeout: Timeout) -> Wake {
     with_tasks(|t| match t.sched.io_block(wait, timeout) {
         Outcome::Done(wake) => Ok(wake),
@@ -2473,7 +2470,6 @@ pub(crate) fn park_io(wait: IoWait, timeout: Timeout) -> Wake {
 /// [`park_io`] in a callback from C, which keeps the thread: the whole program waits until `fd`
 /// may have progressed in `direction`, or its time comes. A call that is `queued` waits for the
 /// call of another task, which cannot run, so only its time ends that. A signal waits for C.
-#[cfg(target_os = "linux")]
 pub(crate) fn hold_for_io(
     fd: i32,
     direction: Direction,
@@ -2525,14 +2521,12 @@ pub(crate) fn hold_for_io(
 }
 
 /// Readies a task parked by [`park_io`].
-#[cfg(target_os = "linux")]
 pub(crate) fn io_ready(task: TaskRef) {
     with_tasks(|t| t.sched.io_ready(task));
 }
 
 /// Lets the others run when the running slice has ended, so that a task whose calls never wait
 /// does not keep the only thread.
-#[cfg(target_os = "linux")]
 pub(crate) fn give_way_if_due() {
     let now = Monotonic.now();
     if now >= SLICE_END.load(Ordering::Relaxed) {

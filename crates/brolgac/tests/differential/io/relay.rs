@@ -17,7 +17,7 @@ use super::super::common::{
     javac_with_stdlib, jit_repeats_plain_run, join_rethrowing, runtime_staticlib, spawn_in_test,
     stdlib_classes,
 };
-use crate::{oracle, platform::on_linux, test_program::TestProgram};
+use crate::{oracle, test_program::TestProgram};
 
 /// How long a JVM beside the relay may take. The relay itself runs under the suite's supervisor.
 const HELPER_LIMIT: Duration = Duration::from_secs(300);
@@ -182,9 +182,6 @@ fn assert_same_exchange(name: &str, ours: &Exchange, jvm: &Exchange) {
 /// Runs a group of scenarios with the relay on the JVM, unoptimized, optimized and in the JIT.
 /// `expected` is in the JVM's transcript, so that a group that stopped early cannot pass.
 fn assert_relay_parity(group: &str, options: &[&str], expected: &str) {
-    if !on_linux("needs a macOS port: sockets are refused there") {
-        return;
-    }
     let programs = programs();
     let programs = &programs;
     let jvm = exchange(

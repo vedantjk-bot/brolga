@@ -1,4 +1,4 @@
-//! The sockets of Linux.
+//! The socket entries.
 
 use std::{
     cell::RefCell,
@@ -14,6 +14,7 @@ use super::{
 };
 use crate::{
     gc::{ARRAY_PAYLOAD_OFFSET, JrtArrayHeader, JrtObjectHeader},
+    platform,
     poller::{
         Buffer, Direction, Errno, Handle, Job, Key, Output, Request, Source, Table, calls::Failure,
         paths,
@@ -59,17 +60,22 @@ fn find(handle: i64) -> Result<(Source, bool), i32> {
         .ok_or(CLOSED)
 }
 
+/// The negated number that Java code knows a system error by.
+fn failed(error: Errno) -> i32 {
+    -platform::translate_errno(error)
+}
+
 fn code(failure: Failure) -> i32 {
     match failure {
         Failure::Closed => CLOSED,
         Failure::TimedOut => TIMED_OUT,
         Failure::Interrupted => INTERRUPTED,
-        Failure::Os(error) => -error,
+        Failure::Os(error) => failed(error),
     }
 }
 
 fn status(result: Result<(), Errno>) -> i32 {
-    result.map_or_else(|error| -error, |()| 0)
+    result.map_or_else(failed, |()| 0)
 }
 
 /// The payload of a Java `byte[]` or `int[]`, and its length.
@@ -216,13 +222,9 @@ pub unsafe extern "C" fn jrt_set_io_paths(table: *const u8) {
 /// A new unconnected socket's handle. It takes IPv6 as well, unless `ipv4_only`.
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_net_open(ipv4_only: i32) -> i64 {
-    let flags = if paths::registered().is_some() {
-        libc::SOCK_NONBLOCK
-    } else {
-        0
-    };
+    let nonblocking = paths::registered().is_some();
     let six = if ipv4_only == 0 {
-        sys::socket(libc::AF_INET6, flags)
+        sys::socket(libc::AF_INET6, nonblocking)
     } else {
         Err(libc::EAFNOSUPPORT)
     };
@@ -230,12 +232,12 @@ pub extern "C" fn jrt_net_open(ipv4_only: i32) -> i64 {
         Ok(fd) => sys::set_option(fd.as_raw_fd(), libc::IPPROTO_IPV6, libc::IPV6_V6ONLY, 0)
             .map(|()| (fd, true)),
         // A system without IPv6, or a program that wants none.
-        Err(libc::EAFNOSUPPORT) => sys::socket(libc::AF_INET, flags).map(|fd| (fd, false)),
+        Err(libc::EAFNOSUPPORT) => sys::socket(libc::AF_INET, nonblocking).map(|fd| (fd, false)),
         Err(error) => Err(error),
     };
     match opened.and_then(|(fd, dual)| Ok((sys::above_standard(fd)?, dual))) {
         Ok((fd, dual)) => insert(Socket { fd, dual }),
-        Err(error) => i64::from(-error),
+        Err(error) => i64::from(failed(error)),
     }
 }
 
@@ -427,7 +429,7 @@ pub extern "C" fn jrt_net_shutdown(handle: i64, output: i32) -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_net_available(handle: i64) -> i32 {
     match find(handle) {
-        Ok((on, _)) => sys::available(on.fd).unwrap_or_else(|error| -error),
+        Ok((on, _)) => sys::available(on.fd).unwrap_or_else(failed),
         Err(code) => code,
     }
 }
@@ -458,7 +460,7 @@ pub extern "C" fn jrt_net_close(handle: i64) -> i32 {
                 // Setting a shorter linger cannot fail on an open socket.
                 let _ = sys::set_linger(socket.as_raw_fd(), None);
                 sys::shut_down_output(socket.as_raw_fd());
-                return -libc::ENOMEM;
+                return failed(libc::ENOMEM);
             }
             return 0;
         }
@@ -494,7 +496,7 @@ pub unsafe extern "C" fn jrt_net_name(
             unsafe { store(address, bytes, out) };
             0
         }
-        Err(error) => -error,
+        Err(error) => failed(error),
     }
 }
 
@@ -518,7 +520,24 @@ fn set_traffic_class(fd: RawFd, dual: bool, value: i32) -> Result<(), Errno> {
     if dual {
         sys::set_option(fd, libc::IPPROTO_IPV6, libc::IPV6_TCLASS, value)?;
     }
-    sys::set_option(fd, libc::IPPROTO_IP, libc::IP_TOS, value)
+    let four = sys::set_option(fd, libc::IPPROTO_IP, libc::IP_TOS, value);
+    // macOS may refuse an IPv4 option on an IPv6 socket, whose class is set by then.
+    if cfg!(target_os = "macos") && dual {
+        return Ok(());
+    }
+    four
+}
+
+/// Sets a buffer hint: macOS refusals are retried at successive halves; Linux clamps to its limit.
+/// A positive i32 reaches 1 in at most 30 halvings, so the loop makes at most 31 calls.
+fn set_buffer_size(value: i32, mut set: impl FnMut(i32) -> Result<(), Errno>) -> Result<(), Errno> {
+    let mut size = value;
+    loop {
+        match set(size) {
+            Err(libc::ENOBUFS) if size > 1 => size /= 2,
+            result => return result,
+        }
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -530,6 +549,10 @@ pub extern "C" fn jrt_net_set_option(handle: i64, which: i32, value: i32) -> i32
     status(match which {
         OPTION_LINGER => sys::set_linger(on.fd, (value >= 0).then_some(value)),
         OPTION_TRAFFIC_CLASS => set_traffic_class(on.fd, dual, value),
+        OPTION_SEND_BUFFER | OPTION_RECEIVE_BUFFER if cfg!(target_os = "macos") => {
+            let (level, name) = option(which);
+            set_buffer_size(value, |size| sys::set_option(on.fd, level, name, size))
+        }
         _ => {
             let (level, name) = option(which);
             sys::set_option(on.fd, level, name, value)
@@ -549,8 +572,60 @@ pub extern "C" fn jrt_net_get_option(handle: i64, which: i32) -> i64 {
         OPTION_LINGER => sys::linger(on.fd).map(|linger| linger.unwrap_or(-1)),
         OPTION_TRAFFIC_CLASS if dual => read((libc::IPPROTO_IPV6, libc::IPV6_TCLASS)),
         OPTION_TRAFFIC_CLASS => read(option(which)),
-        OPTION_SEND_BUFFER | OPTION_RECEIVE_BUFFER => read(option(which)).map(|size| size / 2),
+        // Linux reports twice the size.
+        OPTION_SEND_BUFFER | OPTION_RECEIVE_BUFFER => {
+            let counted = if cfg!(target_os = "linux") { 2 } else { 1 };
+            read(option(which)).map(|size| size / counted)
+        }
         _ => read(option(which)).map(|value| i32::from(value != 0)),
     };
-    value.map_or_else(|error| OPTION_FAILED - i64::from(error), i64::from)
+    value.map_or_else(|error| OPTION_FAILED + i64::from(failed(error)), i64::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The library compares Linux's numbers, so macOS's are given as those.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failure_is_given_by_the_number_java_knows() {
+        use crate::platform::{MACOS_ERRNOS, test_errnos};
+
+        test_errnos::PAIRS.set(&MACOS_ERRNOS);
+        // ECONNRESET, ETIMEDOUT, ECONNREFUSED and EHOSTUNREACH of macOS.
+        for (host, java) in [(54, 104), (60, 110), (61, 111), (65, 113)] {
+            assert_eq!(failed(host), -java);
+            assert_eq!(code(Failure::Os(host)), -java);
+        }
+        test_errnos::PAIRS.set(&[]);
+    }
+
+    #[test]
+    fn a_buffer_size_over_the_limit_is_halved_until_it_is_taken() {
+        let mut asked = Vec::new();
+        let set = set_buffer_size(1000, |size| {
+            asked.push(size);
+            if size > 300 {
+                Err(libc::ENOBUFS)
+            } else {
+                Ok(())
+            }
+        });
+        assert_eq!((set, asked), (Ok(()), vec![1000, 500, 250]));
+        assert_eq!(
+            set_buffer_size(4, |_| Err(libc::ENOBUFS)),
+            Err(libc::ENOBUFS)
+        );
+        assert_eq!(set_buffer_size(4, |_| Err(libc::EPERM)), Err(libc::EPERM));
+        let mut calls = 0;
+        assert_eq!(
+            set_buffer_size(i32::MAX, |_| {
+                calls += 1;
+                Err(libc::ENOBUFS)
+            }),
+            Err(libc::ENOBUFS)
+        );
+        assert_eq!(calls, 31);
+    }
 }

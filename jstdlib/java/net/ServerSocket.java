@@ -78,8 +78,14 @@ public class ServerSocket implements java.io.Closeable {
         }
         byte[] bytes = new byte[Inet6Address.BYTES];
         int[] out = new int[3];
-        long accepted = socket.accept(timeout, bytes, out);
-        return new Socket(accepted, SocketHandle.address(bytes, out), out[1]);
+        SocketHandle accepted = new SocketHandle();
+        try {
+            accepted.adopt(socket.accept(timeout, bytes, out));
+            return new Socket(accepted, SocketHandle.address(bytes, out), out[1]);
+        } catch (Throwable failed) {
+            accepted.closeAfterFailure(failed);
+            throw failed;
+        }
     }
 
     public InetAddress getInetAddress() {

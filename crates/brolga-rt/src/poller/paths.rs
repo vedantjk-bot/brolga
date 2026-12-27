@@ -12,9 +12,8 @@ use std::{
 };
 
 use super::{
-    Direction, Errno, IoHooks, Job, Output, Request, Source,
+    Direction, Errno, IoHooks, Job, Output, Poller, Request, Source,
     calls::{Calls, Failure, Turn},
-    epoll::Epoll,
 };
 use crate::{
     gc::{self, JrtObjectHeader},
@@ -24,14 +23,14 @@ use crate::{
 };
 
 thread_local! {
-    static CALLS: RefCell<Option<Calls<Epoll>>> = const { RefCell::new(None) };
+    static CALLS: RefCell<Option<Calls<Poller>>> = const { RefCell::new(None) };
 }
 
 /// Runs `f` on the calls under way, making the poller when there is none. `f` switches no task.
-fn with_calls<R>(f: impl FnOnce(&mut Calls<Epoll>) -> R) -> Result<R, Errno> {
+fn with_calls<R>(f: impl FnOnce(&mut Calls<Poller>) -> R) -> Result<R, Errno> {
     CALLS.with_borrow_mut(|calls| {
         if calls.is_none() {
-            *calls = Some(Calls::new(Epoll::new()?));
+            *calls = Some(Calls::new(Poller::new()?));
         }
         Ok(f(calls.as_mut().expect("just made")))
     })
@@ -96,29 +95,57 @@ fn run_call(
             tasks::park_io(if queued { IoWait::Queued } else { wait }, deadline)
         }
     };
-    // A call that never has to wait would otherwise keep the only thread.
-    if !gc::in_callback() {
-        tasks::give_way_if_due();
+    let mut retrying = false;
+    'accept: loop {
+        // A call that never has to wait would otherwise keep the only thread.
+        if !gc::in_callback() {
+            tasks::give_way_if_due();
+        }
+        // Another task may have closed the socket meanwhile, and its descriptor's number may name
+        // something else by now.
+        if !net::is_open(on.handle) {
+            return Err(Failure::Closed);
+        }
+        if retrying && accept_deadline_passed(deadline, Monotonic.now()) {
+            return Err(Failure::TimedOut);
+        }
+        let task = tasks::current_task();
+        let mut turn =
+            with_calls(|calls| calls.begin(task, on, direction, request)).map_err(Failure::Os)?;
+        loop {
+            let why = match turn {
+                Turn::Done(result) => {
+                    if retry_accept(request, &result) {
+                        retrying = true;
+                        continue 'accept;
+                    }
+                    return result;
+                }
+                Turn::Queue => park(true, wait),
+                Turn::Park => park(false, wait),
+                Turn::Drain => tasks::park_io(IoWait::Platform, Timeout::Never),
+            };
+            turn = with_calls(|calls| {
+                calls.resume(task, on.handle, direction, why, &mut tasks::io_ready)
+            })
+            .expect("the poller of a parked call");
+        }
     }
-    // Another task may have closed the socket meanwhile, and its descriptor's number may name
-    // something else by now.
-    if !net::is_open(on.handle) {
-        return Err(Failure::Closed);
-    }
-    let task = tasks::current_task();
-    let mut turn =
-        with_calls(|calls| calls.begin(task, on, direction, request)).map_err(Failure::Os)?;
-    loop {
-        let why = match turn {
-            Turn::Done(result) => return result,
-            Turn::Queue => park(true, wait),
-            Turn::Park => park(false, wait),
-            Turn::Drain => tasks::park_io(IoWait::Platform, Timeout::Never),
-        };
-        turn =
-            with_calls(|calls| calls.resume(task, on.handle, direction, why, &mut tasks::io_ready))
-                .expect("the poller of a parked call");
-    }
+}
+
+/// A discarded peer retries as a new queued attempt, so deadlines and other tasks get a turn.
+fn retry_accept(request: Request, result: &Result<Output<OwnedFd>, Failure>) -> bool {
+    matches!(
+        (request, result),
+        (
+            Request::Accept,
+            Err(Failure::Os(libc::EINTR | libc::ECONNABORTED))
+        )
+    )
+}
+
+fn accept_deadline_passed(deadline: Timeout, now: Nanos) -> bool {
+    matches!(deadline, Timeout::At(until) if now >= until)
 }
 
 fn close(on: Source) {
@@ -183,4 +210,50 @@ pub(crate) fn registered() -> Option<&'static IoPaths> {
 pub(crate) fn register(paths: &'static IoPaths) {
     CURRENT.store(ptr::from_ref(paths).cast_mut(), Ordering::Relaxed);
     super::register(&paths.hooks);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::poller::Buffer;
+    use std::ptr::NonNull;
+
+    #[test]
+    fn only_discarded_accepts_retry_and_their_deadlines_do_not_restart() {
+        let mut bytes = [0u8];
+        // SAFETY: This byte remains alive for every request; none of them performs I/O here.
+        let buffer = unsafe { Buffer::new(NonNull::from(&mut bytes[..]).cast(), 1) };
+        for request in [
+            Request::Accept,
+            Request::Connect("127.0.0.1:1".parse().unwrap()),
+            Request::Read(buffer),
+            Request::Write(buffer),
+            Request::Urgent(buffer),
+        ] {
+            assert!(!retry_accept(request, &Ok(Output::Done)));
+            for failure in [
+                Failure::Closed,
+                Failure::TimedOut,
+                Failure::Interrupted,
+                Failure::Os(libc::EINTR),
+                Failure::Os(libc::ECONNABORTED),
+                Failure::Os(libc::EAGAIN),
+                Failure::Os(libc::EINVAL),
+                Failure::Os(libc::ECONNRESET),
+            ] {
+                let expected = matches!(request, Request::Accept)
+                    && matches!(failure, Failure::Os(libc::EINTR | libc::ECONNABORTED));
+                assert_eq!(retry_accept(request, &Err(failure)), expected);
+            }
+        }
+        for until in [0, 1, 100, u64::MAX] {
+            for now in [0, 1, 99, 100, 101, u64::MAX] {
+                assert!(!accept_deadline_passed(Timeout::Never, now));
+                assert_eq!(
+                    accept_deadline_passed(Timeout::At(until), now),
+                    now >= until
+                );
+            }
+        }
+    }
 }
