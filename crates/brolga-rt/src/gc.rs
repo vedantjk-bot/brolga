@@ -2001,6 +2001,11 @@ fn place(
         Ok((hdr, Placement::Slab))
     } else {
         let layout = large_layout(counted_size(total_size));
+        // Small allocations reuse pooled slabs directly. A large one needs their
+        // regions back before the next pressure pass takes more from a soft cache.
+        if !state.may_acquire(layout.size()) && state.references.has_soft {
+            release_empty_slabs(state, true);
+        }
         if !state.may_acquire(layout.size()) {
             return Err(layout);
         }

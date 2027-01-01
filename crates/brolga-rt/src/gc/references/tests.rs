@@ -1282,6 +1282,54 @@ fn collections_while_a_cache_fills_a_heap_maximum() {
     }
 }
 
+/// The last ordinary collection left whole regions in the pool. A large object
+/// can use that room without reducing the soft budget.
+#[test]
+fn empty_slabs_make_room_before_a_soft_cache_shrinks() {
+    let _heap = Heap::new(0);
+    let roots = Roots::<4>::new();
+    set_heap_max(8 * MIB);
+    for i in 0..3 {
+        cache(&roots, i, MIB);
+    }
+    with_gc(|s| s.gc_threshold = usize::MAX);
+    for _ in 0..3 * SLABS_PER_REGION * (SLAB_SIZE / 4096) {
+        buffer(4000);
+    }
+    collect_now();
+    assert!(with_gc(|s| s.empty_count >= SLABS_PER_REGION));
+    let before = collections();
+    roots.set(3, buffer(2 * MIB));
+    assert_eq!(collections(), before);
+    for i in 0..3 {
+        assert!(!refers_to_null(roots.get(i)));
+    }
+    assert!(!heap_over_limit());
+}
+
+/// Fill three regions with cache entries in the 4096-byte size class. The
+/// allocation needs some of their space, but not a strong-only collection.
+#[test]
+fn pressure_uses_slabs_emptied_by_the_previous_step() {
+    let _heap = Heap::new(0);
+    const ENTRIES: usize = 3 * SLABS_PER_REGION * (SLAB_SIZE / 4096);
+    let roots = Roots::<ENTRIES>::new();
+    set_heap_max(8 * MIB);
+    with_gc(|s| s.gc_threshold = usize::MAX);
+    for i in 0..ENTRIES {
+        cache(&roots, i, 4000);
+    }
+    assert_eq!(with_gc(|s| s.empty_count), 0);
+    let before = collections();
+    buffer(4 * MIB);
+    let left = (0..ENTRIES)
+        .filter(|&i| !refers_to_null(roots.get(i)))
+        .count();
+    assert!((1..PRESSURE_STEPS as usize).contains(&(collections() - before)));
+    assert!(left > 0 && left < ENTRIES);
+    assert!(!heap_over_limit());
+}
+
 #[test]
 fn a_get_after_a_successful_pressure_retry_is_used_by_the_next_collection() {
     let _heap = Heap::new(0);
